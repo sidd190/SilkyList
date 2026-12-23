@@ -5,17 +5,25 @@ export const symmetries = [1, 2, 4, 6, 8]
 export const maxStrokes = 36
 export const maxPoints = 200
 
+export const prints = ['Tidal', 'Eclipse', 'Orchid', 'Relay']
+
 export function sampleSilk(variant) {
-  return Array.from({ length: 13 }, (_, index) => ({
-    ink: inks[(variant + (index > 9 ? 1 : 0)) % inks.length],
-    symmetry: [2, 4, 6, 8][variant % 4],
-    points: Array.from({ length: 150 }, (_, step) => {
-      const angle = step / 149 * 2 * Math.PI
-      const phase = index * .051
-      const width = .27 + index * .006
-      const x = Math.cos(angle + phase) * width + .095 * Math.cos(angle * 3 + phase * 2)
-      const y = .23 * Math.sin(angle * 2 + phase) + .097 * Math.sin(angle + phase)
-      return [.5 + x, .5 + y]
+  const [first, second] = [[1,4],[2,3],[3,1],[0,2]][variant]
+  return Array.from({length: 18}, (_, i) => ({
+    ink: inks[i < 13 ? first : second],
+    symmetry: [1, 2, 6, 4][variant],
+    points: Array.from({length: 170}, (_, step) => {
+      const t = step / 169 * 2 * Math.PI
+      const k = i / 17
+      const a = t + k * .97
+      const r = .28 + .17 * Math.sin(t * 3 + k)
+      const [x,y] = [
+        [.45 * Math.cos(t), .25 * Math.sin(2*t + k*2) + .14*Math.sin(t + k)],
+        [(.32 + .1*k)*Math.cos(a), .33*Math.sin(t)],
+        [r * Math.cos(a*.5), r * Math.sin(a*.5)],
+        [.42*Math.sin(a), .26*Math.cos(t*3)]
+      ][variant]
+      return [.5 + x, .5 + y].map(n => Math.round(n*10000)/10000)
     })
   }))
 }

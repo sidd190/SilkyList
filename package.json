@@ -14,5 +14,10 @@
   },
   "devDependencies": {
     "playwright-core": "^1.66.1"
+  },
+  "dependencies": {
+    "@fontsource-variable/dm-sans": "^5.3.1",
+    "@fontsource-variable/fraunces": "^5.3.2",
+    "gsap": "^3.15.1"
   }
 }

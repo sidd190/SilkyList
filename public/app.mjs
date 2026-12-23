@@ -1,4 +1,4 @@
-import { categories, drawSilk, inks, maxPoints, maxStrokes, sampleSilk, symmetries } from './silk.mjs'
+import { prints, categories, drawSilk, inks, maxPoints, maxStrokes, sampleSilk, symmetries } from './silk.mjs'
 
 const main = document.querySelector('main')
 const params = new URLSearchParams(location.search)
@@ -40,7 +40,7 @@ function projectCard(project) {
   cover.tabIndex = -1
   cover.setAttribute('aria-hidden', 'true')
   const canvas = element('canvas')
-  canvas.width = canvas.height = 360
+  canvas.width = canvas.height = 640
   cover.append(canvas)
   drawSilk(canvas, project.strokes)
 
@@ -72,10 +72,18 @@ function home() {
   paint('home')
   const study = main.querySelector('.hero canvas')
   let studyNumber = 0
-  drawSilk(study, sampleSilk(studyNumber))
+  const showStudy = () => {
+    drawSilk(study, sampleSilk(studyNumber))
+    document.getElementById('study-title').textContent = `0${studyNumber + 1} / ${prints[studyNumber]}`
+    document.getElementById('remix').href = '/studio?print=' + studyNumber
+    if (matchMedia('(prefers-reduced-motion: no-preference)').matches) {
+      window.gsap?.fromTo(study, { rotate: -14, scale: .73 }, { rotate: 0, scale: 1, duration: 1.15, ease: 'expo.out', overwrite: true })
+    }
+  }
+  showStudy()
   document.getElementById('next-study').addEventListener('click', () => {
     studyNumber = (studyNumber + 1) % 4
-    drawSilk(study, sampleSilk(studyNumber))
+    showStudy()
   })
   const tabs = main.querySelector('.tab-line')
   const search = document.getElementById('search')
@@ -320,6 +328,11 @@ async function detail(id) {
     }
   })
   actions.append(copy)
+  if (/^sample-[1-4]$/.test(id)) {
+    const remix = element('a', 'Remix print', 'button solid')
+    remix.href = '/studio?print=' + (Number(id.at(-1)) - 1)
+    actions.prepend(remix)
+  }
 
   if (project.mine) {
     const ownerActions = main.querySelector('.owner-actions')
@@ -398,7 +411,35 @@ async function studio() {
     }
   }
 
+  const starters = main.querySelector('.starters')
+  const blank = main.querySelector('.blank')
+  function loadPrint(index) {
+    if (stroke || activePointer !== undefined) return
+    if ((strokes.length || undone.length) && !confirm('Replace the drawing and its undo history? Project details will stay.')) return
+    strokes = sampleSilk(index)
+    undone = []
+    redrawCompleted = true
+    saveDraft()
+    requestPaint()
+    drawStatus.textContent = prints[index] + ' loaded. Draw over it or undo individual strokes.'
+  }
+  prints.forEach((name, index) => {
+    const button = element('button', name)
+    const preview = element('canvas')
+    preview.width = preview.height = 96
+    drawSilk(preview, sampleSilk(index))
+    button.prepend(preview)
+    button.addEventListener('click', () => loadPrint(index))
+    starters.append(button)
+  })
+  const choice = params.get('print')
+  if (!edit && choice && /^[0-3]$/.test(choice)) {
+    history.replaceState(null, '', '/studio')
+    loadPrint(Number(choice))
+  }
+
   function render() {
+    blank.hidden = !!(strokes.length || stroke || keyboardCursor)
     paintFrame = 0
     if (redrawCompleted) {
       drawSilk(completed, strokes)
@@ -529,6 +570,7 @@ async function studio() {
     inkButtons.append(button)
   }
   undo.addEventListener('click', () => {
+    if (!strokes.length || stroke) return
     undone.push(strokes.pop())
     redrawCompleted = true
     saveDraft()
@@ -537,6 +579,7 @@ async function studio() {
     requestPaint()
   })
   redo.addEventListener('click', () => {
+    if (!undone.length || stroke) return
     strokes.push(undone.pop())
     redrawCompleted = true
     saveDraft()
@@ -546,7 +589,7 @@ async function studio() {
   download.addEventListener('click', () => {
     const output = element('canvas')
     output.width = output.height = 1440
-    drawSilk(output, strokes, '#1c2119')
+    drawSilk(output, strokes, '#171526')
     output.toBlob(blob => {
       if (!blob) {
         drawStatus.textContent = 'Could not export this cover.'

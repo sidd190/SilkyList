@@ -15,6 +15,14 @@ const staticFiles = new Map([
   path, [readFileSync(new URL(`./public/${file}`, import.meta.url)), `${type}; charset=utf-8`]
 ]))
 
+for (const family of ['fraunces', 'dm-sans']) {
+  staticFiles.set('/' + family + '.woff2', [
+    readFileSync(new URL(`./node_modules/@fontsource-variable/${family}/files/${family}-latin-wght-normal.woff2`, import.meta.url)),
+    'font/woff2'
+  ])
+}
+staticFiles.set('/motion.js', [readFileSync(new URL('./node_modules/gsap/dist/gsap.min.js', import.meta.url)), 'text/javascript'])
+
 const examples = [
   ['Field recordings', 'Mina Park', 'Design', 'An index of rain, empty stations, and other sounds that get left out of maps.'],
   ['A small web atlas', 'Eli Ross', 'Engineering', 'Mapping the hyperlinks between independent websites, one neighborhood at a time.'],

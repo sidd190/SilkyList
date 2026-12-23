@@ -7,10 +7,11 @@ Explore independent projects, draw a symmetrical silk cover, and publish a share
 With Node.js 24 or newer:
 
 ```sh
+npm ci
 npm start
 ```
 
-Open http://127.0.0.1:3000. No production dependencies or credentials are required. The server keeps projects, maker identities, follows and bookmarks in `data/silkylist.db`. Set `PORT` or `DATABASE_PATH` to override those defaults. Set `SEED_EXAMPLES=0` before starting an empty database to skip the four labeled example projects.
+Open http://127.0.0.1:3000. The server delivers local fonts and GSAP. No credentials are required. Remix a print on the gallery page or choose a starter in the studio. The server keeps projects, maker identities, follows and bookmarks in `data/silkylist.db`. Set `PORT` or `DATABASE_PATH` to override those defaults. Set `SEED_EXAMPLES=0` before starting an empty database to skip the four labeled example projects.
 
 Projects are visible to anyone who can reach the server. Follows, bookmarks and edit access belong to the browser where they were created. Clearing its SilkyList cookie removes that browser’s access to its follows, bookmarks and edit controls. Unpublished project drafts are stored in the browser.
 
