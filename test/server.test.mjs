@@ -21,10 +21,10 @@ function close(app) {
 
 function client(base) {
   let cookie
-  return async (path = '', { method = 'GET', body, headers = {} } = {}) => {
+  return async (path = '', { method = 'GET', body, headers = {}, resource = 'projects' } = {}) => {
     if (cookie) headers.Cookie = cookie
     if (method !== 'GET') headers['Content-Type'] ??= 'application/json'
-    const response = await fetch(`${base}/api/projects${path}`, {
+    const response = await fetch(`${base}/api/${resource}${path}`, {
       method, headers, body: body === undefined ? undefined : JSON.stringify(body)
     })
     const received = response.headers.get('set-cookie')
@@ -131,4 +131,34 @@ test('retains projects, ownership, and bookmarks after restart; feed paginates',
     if (running) await close(running.app)
     rmSync(directory, { recursive: true, force: true })
   }
+})
+
+test('groups published work by maker and keeps follows private', async t => {
+  const { app, base } = await start({ seed: false })
+  t.after(() => close(app))
+  const author = client(base)
+  const visitor = client(base)
+  const otherVisitor = client(base)
+  const [, project, ownerCookie] = await author('', { method: 'POST', body: valid })
+  const [, second] = await author('', { method: 'POST', body: { ...valid, title: 'Another work' } })
+  const [, namesake] = await otherVisitor('', { method: 'POST', body: valid })
+  assert.equal(project.makerId, second.makerId)
+  assert.notEqual(project.makerId, namesake.makerId)
+  assert.ok(!ownerCookie.includes(project.makerId))
+  const path = `/${project.makerId}`
+  const resource = 'makers'
+  const [, directory] = await visitor('?q=T%C3%89ST%C3%89R', { resource })
+  assert.equal(directory.makers.length, 2)
+  const [, profile] = await visitor(path, { resource })
+  assert.equal(profile.name, valid.author)
+  assert.equal(profile.following, false)
+  assert.equal(Object.hasOwn(profile, 'owner'), false)
+  assert.equal((await author(`${path}/follow`, { method: 'PUT', resource }))[0], 403)
+  assert.equal((await visitor(`${path}/follow`, { method: 'PUT', resource }))[1].following, true)
+  assert.equal((await visitor(`${path}/follow`, { method: 'PUT', resource }))[1].following, true)
+  assert.deepEqual(new Set((await visitor('?following=1'))[1].projects.map(item => item.id)), new Set([project.id, second.id]))
+  assert.equal((await otherVisitor('?following=1'))[1].projects.length, 0)
+  assert.equal((await visitor(`?maker=${project.makerId}`))[1].projects.length, 2)
+  assert.equal((await visitor(`${path}/follow`, { method: 'DELETE', resource }))[1].following, false)
+  assert.equal((await visitor('?following=1'))[1].projects.length, 0)
 })

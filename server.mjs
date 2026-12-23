@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { categories, inks, maxPoints, maxStrokes, sampleSilk, symmetries } from './public/silk.mjs'
+import { categories, inks, legacyInks, maxPoints, maxStrokes, sampleSilk, symmetries } from './public/silk.mjs'
 
 const staticFiles = new Map([
   ['/', ['index.html', 'text/html']],
@@ -43,7 +43,7 @@ function validate(payload) {
   const { category, strokes } = payload
   if (!categories.includes(category)) throw new HttpError(400, 'Choose a discipline.')
   if (!Array.isArray(strokes) || strokes.length < 1 || strokes.length > maxStrokes ||
-      !strokes.every(stroke => stroke && inks.includes(stroke.ink) && symmetries.includes(stroke.symmetry) &&
+      !strokes.every(stroke => stroke && [...inks, ...legacyInks].includes(stroke.ink) && symmetries.includes(stroke.symmetry) &&
         Array.isArray(stroke.points) && stroke.points.length >= 2 && stroke.points.length <= maxPoints &&
         stroke.points.every(point => Array.isArray(point) && point.length === 2 &&
           point.every(value => typeof value === 'number' && value >= 0 && value <= 1)))) {
@@ -67,6 +67,10 @@ function validate(payload) {
 async function readJson(req) {
   if (req.headers['content-type']?.split(';')[0] !== 'application/json') {
     throw new HttpError(415, 'Send JSON.')
+  }
+  if (Number(req.headers['content-length']) > 320_000) {
+    req.resume()
+    throw new HttpError(413, 'This drawing exceeds the upload limit.')
   }
   let size = 0
   const chunks = []
@@ -111,27 +115,68 @@ export function createApp({ dbPath = ':memory:', seed = true } = {}) {
       owner TEXT NOT NULL, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
       PRIMARY KEY (owner, project_id)
     );
+    CREATE TABLE IF NOT EXISTS makers (
+      id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
+      owner TEXT NOT NULL UNIQUE
+    );
+    CREATE TABLE IF NOT EXISTS follows (
+      owner TEXT NOT NULL, maker_id TEXT NOT NULL REFERENCES makers(id),
+      PRIMARY KEY (owner, maker_id)
+    );
+    CREATE INDEX IF NOT EXISTS project_by_owner ON projects(owner, created_at DESC, id DESC);
     CREATE INDEX IF NOT EXISTS project_feed ON projects(created_at DESC, id DESC);
   `)
   const insert = db.prepare('INSERT OR IGNORE INTO projects VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
   if (seed) {
+    const refreshCover = db.prepare("UPDATE projects SET strokes = ? WHERE id = ? AND owner LIKE 'demo%'")
     examples.forEach(([title, author, category, description], index) => {
-      insert.run(`sample-${index + 1}`, 'demo', title, author, category, description, '',
-        JSON.stringify(sampleSilk(index)), examples.length - index)
+      const id = `sample-${index + 1}`
+      const cover = JSON.stringify(sampleSilk(index))
+      insert.run(id, `demo-${index + 1}`, title, author, category, description, '', cover, examples.length - index)
+      refreshCover.run(cover, id)
     })
   }
+  db.exec(`
+    UPDATE projects SET owner = 'demo-' || substr(id, 8)
+      WHERE owner = 'demo' AND id IN ('sample-1', 'sample-2', 'sample-3', 'sample-4');
+    INSERT OR IGNORE INTO makers(owner) SELECT DISTINCT owner FROM projects;
+  `)
+  const rememberMaker = db.prepare('INSERT OR IGNORE INTO makers(owner) VALUES (?)')
+  const makerById = db.prepare(`
+    SELECT m.id, p.author AS name, p.id AS project_id, p.strokes, p.category,
+      m.owner = ? AS mine, f.owner IS NOT NULL AS following
+    FROM makers m JOIN projects p ON p.id = (
+      SELECT id FROM projects WHERE owner = m.owner ORDER BY created_at DESC, id DESC LIMIT 1
+    )
+    LEFT JOIN follows f ON f.maker_id = m.id AND f.owner = ? WHERE m.id = ?
+  `)
+  const makerList = db.prepare(`
+    SELECT m.id, p.author AS name, p.id AS project_id, p.strokes, p.category,
+      m.owner = ? AS mine, f.owner IS NOT NULL AS following
+    FROM makers m JOIN projects p ON p.id = (
+      SELECT id FROM projects WHERE owner = m.owner ORDER BY created_at DESC, id DESC LIMIT 1
+    )
+    LEFT JOIN follows f ON f.maker_id = m.id AND f.owner = ?
+    WHERE (? = '' OR instr(fold_text(p.author), fold_text(?)) > 0)
+    ORDER BY p.created_at DESC, p.id DESC LIMIT 13 OFFSET ?
+  `)
+  const follow = db.prepare('INSERT OR IGNORE INTO follows(owner, maker_id) VALUES (?, ?)')
+  const unfollow = db.prepare('DELETE FROM follows WHERE owner = ? AND maker_id = ?')
+  const makerRecord = row => ({ ...row, strokes: JSON.parse(row.strokes), mine: Boolean(row.mine), following: Boolean(row.following) })
   const projectFields = `
     p.id, p.title, p.author, p.category, p.description, p.link, p.strokes,
-    p.created_at, p.owner = ? AS mine, b.owner IS NOT NULL AS saved
+    p.created_at, m.id AS makerId, p.owner = ? AS mine, b.owner IS NOT NULL AS saved
   `
-  const detail = db.prepare(`SELECT ${projectFields} FROM projects p
+  const detail = db.prepare(`SELECT ${projectFields} FROM projects p JOIN makers m ON m.owner = p.owner
     LEFT JOIN bookmarks b ON b.project_id = p.id AND b.owner = ? WHERE p.id = ?`)
-  const list = db.prepare(`SELECT ${projectFields} FROM projects p
+  const list = db.prepare(`SELECT ${projectFields} FROM projects p JOIN makers m ON m.owner = p.owner
     LEFT JOIN bookmarks b ON b.project_id = p.id AND b.owner = ?
     WHERE (? = '' OR p.category = ?)
       AND (? = '' OR instr(fold_text(p.title || ' ' || p.author || ' ' || p.description), fold_text(?)) > 0)
       AND (? = 0 OR b.owner IS NOT NULL)
       AND (? = 0 OR p.owner = ?)
+      AND (? = '' OR m.id = ?)
+      AND (? = 0 OR EXISTS (SELECT 1 FROM follows f WHERE f.owner = ? AND f.maker_id = m.id))
     ORDER BY p.created_at DESC, p.id DESC LIMIT 13 OFFSET ?`)
   const find = db.prepare('SELECT owner FROM projects WHERE id = ?')
   const update = db.prepare(`UPDATE projects SET title = ?, author = ?, category = ?,
@@ -152,7 +197,7 @@ export function createApp({ dbPath = ':memory:', seed = true } = {}) {
         throw new HttpError(403, 'Open SilkyList from localhost.')
       }
       const { pathname, searchParams } = new URL(req.url, 'http://localhost')
-      const staticFile = staticFiles.get(pathname === '/studio' || /^\/p\/[\w-]+$/.test(pathname) ? '/' : pathname)
+      const staticFile = staticFiles.get(['/studio', '/makers'].includes(pathname) || /^\/(p|m)\/[\w-]+$/.test(pathname) ? '/' : pathname)
       if (staticFile && ['GET', 'HEAD'].includes(req.method)) {
         const [body, type] = staticFile
         res.writeHead(200, { 'Content-Type': type, 'Content-Length': body.length })
@@ -165,14 +210,43 @@ export function createApp({ dbPath = ':memory:', seed = true } = {}) {
         throw new HttpError(403, 'Open SilkyList to make changes.')
       }
       const owner = getOwner(req, res)
+      if (pathname === '/api/makers' && req.method === 'GET') {
+        const search = (searchParams.get('q') ?? '').slice(0, 100)
+        const page = Number(searchParams.get('page') ?? 1)
+        if (!Number.isSafeInteger(page) || page < 1 || page > 10_000) throw new HttpError(400, 'Invalid page.')
+        const rows = makerList.all(owner, owner, search, search, (page - 1) * 12)
+        json(res, 200, { makers: rows.slice(0, 12).map(makerRecord), next: rows.length > 12 })
+        return
+      }
+      const makerRoute = /^\/api\/makers\/([a-f\d]+)(\/follow)?$/.exec(pathname)
+      if (makerRoute) {
+        const [, makerId, action] = makerRoute
+        const maker = makerById.get(owner, owner, makerId)
+        if (!maker) throw new HttpError(404, 'Maker not found.')
+        if (!action && req.method === 'GET') {
+          json(res, 200, makerRecord(maker))
+          return
+        }
+        if (action && ['PUT', 'DELETE'].includes(req.method)) {
+          if (req.headers['content-type'] !== 'application/json') throw new HttpError(415, 'Send JSON.')
+          if (maker.mine) throw new HttpError(403, 'You already have access to your projects.')
+          if (req.method === 'PUT') follow.run(owner, makerId)
+          else unfollow.run(owner, makerId)
+          json(res, 200, { following: req.method === 'PUT' })
+          return
+        }
+        throw new HttpError(405, 'Method not allowed.')
+      }
       if (pathname === '/api/projects') {
         if (req.method === 'GET') {
           const category = searchParams.get('category') ?? ''
           const search = (searchParams.get('q') ?? '').slice(0, 100)
           const page = Number(searchParams.get('page') ?? 1)
           if (!Number.isSafeInteger(page) || page < 1 || page > 10_000) throw new HttpError(400, 'Invalid page.')
+          const maker = (searchParams.get('maker') ?? '').slice(0, 64)
           const rows = list.all(owner, owner, category, category, search, search,
-            Number(searchParams.get('saved') === '1'), Number(searchParams.get('mine') === '1'), owner, (page - 1) * 12)
+            Number(searchParams.get('saved') === '1'), Number(searchParams.get('mine') === '1'), owner,
+            maker, maker, Number(searchParams.get('following') === '1'), owner, (page - 1) * 12)
           json(res, 200, { projects: rows.slice(0, 12).map(serialize), next: rows.length > 12 })
           return
         }
@@ -181,6 +255,7 @@ export function createApp({ dbPath = ':memory:', seed = true } = {}) {
           // Prevent anonymous cross-site forms from creating records. The JSON content type
           // requires a preflight for cross-origin JavaScript, and this service grants no CORS access.
           const id = randomUUID()
+          rememberMaker.run(owner)
           insert.run(id, owner, project.title, project.author, project.category, project.description,
             project.link, JSON.stringify(project.strokes), Date.now())
           json(res, 201, serialize(detail.get(owner, owner, id)))

@@ -14,13 +14,13 @@ function paint(id) {
   main.replaceChildren(document.getElementById(`${id}-template`).content.cloneNode(true))
 }
 
-async function api(path, method = 'GET', payload) {
+async function api(path, method = 'GET', payload, resource = 'projects') {
   const options = method === 'GET' ? {} : {
     method,
     headers: { 'Content-Type': 'application/json' },
     body: payload === undefined ? undefined : JSON.stringify(payload)
   }
-  const response = await fetch(`/api/projects${path}`, options)
+  const response = await fetch(`/api/${resource}${path}`, options)
   const data = await response.json()
   if (!response.ok) throw new Error(data.error ?? 'Please try again.')
   return data
@@ -50,10 +50,18 @@ function projectCard(project) {
   title.href = url
   heading.append(title)
   notes.append(element('p', discipline(project), 'discipline'), heading,
-    element('p', `By ${project.author}`, 'byline'), element('p', project.description, 'description'))
+    makerByline(project), element('p', project.description, 'description'))
   row.append(cover, notes)
   item.append(row)
   return item
+}
+
+function makerByline(project) {
+  const line = element('p', 'By ', 'byline')
+  const link = element('a', project.author)
+  link.href = `/m/${project.makerId}`
+  line.append(link)
+  return line
 }
 
 function discipline(project) {
@@ -62,15 +70,21 @@ function discipline(project) {
 
 function home() {
   paint('home')
-  drawSilk(main.querySelector('.hero canvas'), sampleSilk(0))
+  const study = main.querySelector('.hero canvas')
+  let studyNumber = 0
+  drawSilk(study, sampleSilk(studyNumber))
+  document.getElementById('next-study').addEventListener('click', () => {
+    studyNumber = (studyNumber + 1) % 4
+    drawSilk(study, sampleSilk(studyNumber))
+  })
   const tabs = main.querySelector('.tab-line')
   const search = document.getElementById('search')
   const select = document.getElementById('filter-category')
   const more = document.getElementById('more')
   const status = document.getElementById('feed-status')
   const list = document.getElementById('projects')
-  const states = [['Explore', ''], ['Saved', 'saved'], ['My projects', 'mine']]
-  let active = params.get('saved') === '1' ? 'saved' : params.get('mine') === '1' ? 'mine' : ''
+  const states = [['Explore', ''], ['Following', 'following'], ['Saved', 'saved'], ['My projects', 'mine']]
+  let active = states.find(([, key]) => key && params.get(key) === '1')?.[1] ?? ''
   let page = 1
   let revision = 0
 
@@ -114,7 +128,9 @@ function home() {
         ? 'Save a project from its detail page to find it here.'
         : active === 'mine' && !query.has('q') && !query.has('category')
           ? 'Projects published from this browser appear here.'
-          : 'No projects match these filters.'
+          : active === 'following' && !query.has('q') && !query.has('category')
+            ? 'Follow a maker to see their projects here.'
+            : 'No projects match these filters.'
       if (!reset && data.projects.length) {
         list.children[list.children.length - data.projects.length].querySelector('.entry-title').focus()
       }
@@ -136,6 +152,124 @@ function home() {
   return load(true)
 }
 
+function pageCollection({ list, status, more, fetchPage, render, empty }) {
+  let page = 1
+  let revision = 0
+  async function load(reset = false) {
+    const request = ++revision
+    if (reset) {
+      list.replaceChildren()
+      page = 1
+      more.hidden = true
+    }
+    more.disabled = true
+    status.textContent = 'Loading…'
+    try {
+      const [rows, next] = await fetchPage(page)
+      if (request !== revision) return
+      list.append(...rows.map(render))
+      status.textContent = list.children.length ? '' : empty
+      more.hidden = !next
+      if (!reset && rows.length) list.children[list.children.length - rows.length].querySelector('.entry-title')?.focus()
+      page++
+    } catch (error) {
+      if (request !== revision) return
+      status.textContent = error.message
+      more.hidden = false
+    }
+    more.disabled = false
+  }
+  more.addEventListener('click', () => void load())
+  return load
+}
+
+function makerCard(maker) {
+  const row = projectCard({
+    id: maker.project_id, author: maker.name, category: maker.category,
+    title: maker.name, description: '', makerId: maker.id, strokes: maker.strokes
+  })
+  row.classList.add('maker-preview')
+  row.querySelector('.drawing').href = `/m/${maker.id}`
+  row.querySelector('.entry-title').href = `/m/${maker.id}`
+  row.querySelector('.byline').remove()
+  row.querySelector('.description').remove()
+  return row
+}
+
+async function makers() {
+  paint('makers')
+  document.title = 'Makers | SilkyList'
+  const search = document.getElementById('maker-query')
+  search.value = params.get('q')?.slice(0, 100) ?? ''
+  const load = pageCollection({
+    list: document.getElementById('makers-list'),
+    status: document.getElementById('makers-status'),
+    more: document.getElementById('maker-more'),
+    fetchPage: async page => {
+      const query = new URLSearchParams({ q: search.value.trim(), page })
+      const result = await api(`?${query}`, 'GET', undefined, 'makers')
+      return [result.makers, result.next]
+    },
+    render: makerCard,
+    empty: 'No makers match this search.'
+  })
+  document.getElementById('maker-search').addEventListener('submit', event => {
+    event.preventDefault()
+    const query = search.value.trim()
+    history.replaceState(null, '', query ? `/makers?q=${encodeURIComponent(query)}` : '/makers')
+    void load(true)
+  })
+  await load(true)
+}
+
+async function maker(id) {
+  paint('maker')
+  const profile = await api(`/${id}`, 'GET', undefined, 'makers')
+  document.title = `${profile.name} | SilkyList`
+  main.querySelector('h1').textContent = profile.name
+  main.querySelector('.discipline').textContent = profile.project_id.startsWith('sample-') ? 'Example maker' : 'Maker'
+  const status = document.getElementById('maker-status')
+  if (!profile.mine) {
+    const follow = element('button', '', 'button solid')
+    const refresh = () => {
+      follow.textContent = profile.following ? 'Following' : 'Follow maker'
+      follow.setAttribute('aria-pressed', String(profile.following))
+    }
+    refresh()
+    follow.addEventListener('click', async () => {
+      follow.disabled = true
+      try {
+        const result = await api(`/${id}/follow`, profile.following ? 'DELETE' : 'PUT', undefined, 'makers')
+        profile.following = result.following
+        refresh()
+        status.textContent = profile.following ? 'Their projects will appear in Following.' : 'Maker unfollowed.'
+      } catch (error) {
+        status.textContent = error.message
+      } finally {
+        follow.disabled = false
+        follow.focus()
+      }
+    })
+    main.querySelector('.actions').append(follow)
+  }
+  const projectStatus = element('p', '', 'status')
+  projectStatus.setAttribute('role', 'status')
+  const list = document.getElementById('maker-projects')
+  list.before(projectStatus)
+  const load = pageCollection({
+    list,
+    status: projectStatus,
+    more: document.getElementById('maker-project-more'),
+    fetchPage: async page => {
+      const result = await api(`?maker=${id}&page=${page}`)
+      return [result.projects, result.next]
+    },
+    render: projectCard,
+    empty: 'This maker has no public projects yet.'
+  })
+  await load(true)
+}
+
 async function detail(id) {
   paint('detail')
   const project = await api(`/${id}`)
@@ -143,7 +277,7 @@ async function detail(id) {
   drawSilk(main.querySelector('canvas'), project.strokes)
   main.querySelector('h1').textContent = project.title
   main.querySelector('.discipline').textContent = discipline(project)
-  main.querySelector('.byline').textContent = `By ${project.author}`
+  main.querySelector('.byline').replaceWith(makerByline(project))
   main.querySelector('.description').textContent = project.description
   const actions = main.querySelector('.actions')
   const status = main.querySelector('.status')
@@ -222,8 +356,14 @@ async function studio() {
   const submit = form.querySelector('[type="submit"]')
   const formStatus = document.getElementById('form-status')
   const canvas = document.getElementById('sheet')
+  const completed = element('canvas')
+  completed.width = canvas.width
+  completed.height = canvas.height
+  let redrawCompleted = true
   const symmetrySelect = document.getElementById('symmetry')
   const undo = document.getElementById('undo')
+  const redo = document.getElementById('redo')
+  const download = document.getElementById('download')
   const clear = document.getElementById('clear')
   const drawStatus = document.getElementById('draw-status')
   const inkButtons = document.getElementById('ink-buttons')
@@ -231,6 +371,7 @@ async function studio() {
   let draft
   try { draft = JSON.parse(localStorage.getItem(draftKey)) } catch {}
   let strokes = draft?.strokes ?? project?.strokes ?? []
+  let undone = []
   let ink = inks[0]
   let stroke
   let activePointer
@@ -259,16 +400,25 @@ async function studio() {
 
   function render() {
     paintFrame = 0
-    drawSilk(canvas, stroke ? [...strokes, stroke] : strokes)
+    if (redrawCompleted) {
+      drawSilk(completed, strokes)
+      redrawCompleted = false
+    }
+    drawSilk(canvas, stroke ? [stroke] : [])
+    const ctx = canvas.getContext('2d')
+    ctx.save()
+    ctx.globalCompositeOperation = 'destination-over'
+    ctx.drawImage(completed, 0, 0)
+    ctx.restore()
     if (keyboardCursor) {
-      const ctx = canvas.getContext('2d')
       ctx.beginPath()
       ctx.arc(keyboardCursor[0] * canvas.width, keyboardCursor[1] * canvas.height, 7, 0, 2 * Math.PI)
-      ctx.strokeStyle = '#123f38'
+      ctx.strokeStyle = '#e1fc7b'
       ctx.lineWidth = 3
       ctx.stroke()
     }
-    undo.disabled = clear.disabled = !strokes.length
+    undo.disabled = clear.disabled = download.disabled = !strokes.length
+    redo.disabled = !undone.length
   }
 
   function requestPaint() {
@@ -298,6 +448,8 @@ async function studio() {
   function end() {
     if (stroke?.points.length >= 2) {
       strokes.push(stroke)
+      redrawCompleted = true
+      undone = []
       saveDraft()
     }
     stroke = undefined
@@ -322,7 +474,9 @@ async function studio() {
     canvas.setPointerCapture(activePointer)
   })
   canvas.addEventListener('pointermove', event => {
-    if (event.pointerId === activePointer) addPoint(pointerPoint(event))
+    if (event.pointerId !== activePointer) return
+    const samples = event.getCoalescedEvents?.() ?? []
+    for (const sample of samples.length ? samples : [event]) addPoint(pointerPoint(sample))
   })
   for (const type of ['pointerup', 'lostpointercapture', 'pointercancel']) {
     canvas.addEventListener(type, event => {
@@ -366,7 +520,7 @@ async function studio() {
     const button = element('button', undefined, 'swatch')
     button.type = 'button'
     button.dataset.color = index
-    button.setAttribute('aria-label', ['Rust', 'Indigo', 'Moss', 'Mulberry', 'Ochre'][index])
+    button.setAttribute('aria-label', ['Citron', 'Coral', 'Sky', 'Lilac', 'Sand'][index])
     button.setAttribute('aria-pressed', String(ink === color))
     button.addEventListener('click', () => {
       ink = color
@@ -375,15 +529,42 @@ async function studio() {
     inkButtons.append(button)
   }
   undo.addEventListener('click', () => {
-    strokes.pop()
+    undone.push(strokes.pop())
+    redrawCompleted = true
     saveDraft()
     drawStatus.textContent = strokes.length ? 'Last stroke removed.' : 'Drawing is empty.'
     if (!strokes.length) canvas.focus()
     requestPaint()
   })
+  redo.addEventListener('click', () => {
+    strokes.push(undone.pop())
+    redrawCompleted = true
+    saveDraft()
+    drawStatus.textContent = 'Stroke restored.'
+    requestPaint()
+  })
+  download.addEventListener('click', () => {
+    const output = element('canvas')
+    output.width = output.height = 1440
+    drawSilk(output, strokes, '#1c2119')
+    output.toBlob(blob => {
+      if (!blob) {
+        drawStatus.textContent = 'Could not export this cover.'
+        return
+      }
+      const url = URL.createObjectURL(blob)
+      const link = element('a')
+      link.href = url
+      link.download = 'silkylist-cover.png'
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+    }, 'image/png')
+  })
   clear.addEventListener('click', () => {
     if (!window.confirm('Clear the drawing?')) return
     strokes = []
+    undone = []
+    redrawCompleted = true
     saveDraft()
     drawStatus.textContent = 'Drawing cleared.'
     canvas.focus()
@@ -414,6 +595,8 @@ async function studio() {
 
 try {
   if (location.pathname === '/studio') await studio()
+  else if (location.pathname === '/makers') await makers()
+  else if (location.pathname.startsWith('/m/')) await maker(location.pathname.slice(3))
   else if (location.pathname.startsWith('/p/')) await detail(location.pathname.slice(3))
   else await home()
 } catch (error) {

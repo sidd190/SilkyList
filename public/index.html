@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f5f5f1">
+  <meta name="theme-color" content="#171914">
   <meta name="description" content="Browse independent projects and draw a silk cover for your own.">
   <title>SilkyList</title>
   <link rel="stylesheet" href="/style.css">
@@ -15,7 +15,7 @@
     <a class="mark" href="/" aria-label="SilkyList home"><span class="mark-thread" aria-hidden="true"></span>SilkyList</a>
     <nav aria-label="Main">
       <a href="/#directory">Explore</a>
-      <a href="/?saved=1#directory">Saved</a>
+      <a href="/makers">Makers</a>
       <a class="button solid" href="/studio">Open studio</a>
     </nav>
   </header>
@@ -25,13 +25,13 @@
   <template id="home-template">
     <section class="hero">
       <div class="hero-copy">
-        <h1>Draw a cover.<br>Show your work.</h1>
-        <p>A directory of independent work, with silk drawings made by the people behind it.</p>
-        <a class="button solid" href="/studio">Make a project</a>
+        <h1>Draw a cover.<br>Share your <em>work.</em></h1>
+        <p>Browse independent projects and follow their makers. Give yours a hand-drawn silk print.</p>
+        <div class="actions"><a class="button solid" href="/studio">Make a project</a><a class="button" href="#directory">Browse projects</a></div>
       </div>
       <figure class="hero-print">
-        <div class="drawing hero-drawing"><canvas width="780" height="780" aria-hidden="true"></canvas></div>
-        <figcaption><span>Silk study in rust</span><a href="/studio">Try the drawing studio</a></figcaption>
+        <div class="drawing hero-drawing"><canvas width="1024" height="1024" aria-hidden="true"></canvas></div>
+        <figcaption><span>Thread study</span><button type="button" class="plain-action" id="next-study">Change study <span aria-hidden="true">↗</span></button></figcaption>
       </figure>
     </section>
     <section id="directory" aria-labelledby="index-title">
@@ -55,6 +55,7 @@
 
   <template id="studio-template">
     <section class="studio-page" aria-labelledby="studio-title">
+      <a class="back" href="/#directory">Back to projects</a>
       <h1 id="studio-title">Drawing studio</h1>
       <div class="studio-grid">
         <section class="workspace" aria-label="Cover drawing">
@@ -63,13 +64,17 @@
             <label><span id="symmetry-label">Symmetry</span><select id="symmetry" aria-labelledby="symmetry-label"></select></label>
             <div class="draw-actions">
               <button type="button" class="button" id="undo">Undo</button>
+              <button type="button" class="button" id="redo">Redo</button>
               <button type="button" class="button" id="clear">Clear</button>
             </div>
           </div>
           <div class="drawing work-surface">
             <canvas id="sheet" width="720" height="720" tabindex="0" role="application" aria-label="Silk drawing canvas" aria-describedby="draw-help"></canvas>
           </div>
-          <p id="draw-help">Drag to draw. With the canvas focused, use arrow keys to move and Space to lift or lower the pen.</p>
+          <div class="studio-caption">
+            <p id="draw-help">Drag to draw. Use arrow keys and Space when the canvas is focused.</p>
+            <button type="button" class="plain-action" id="download" disabled>Download PNG</button>
+          </div>
           <p id="draw-status" class="status" role="status"></p>
         </section>
         <form id="project-form">
@@ -83,6 +88,36 @@
           <p id="form-status" class="status" role="status"></p>
         </form>
       </div>
+    </section>
+  </template>
+
+  <template id="makers-template">
+    <section class="makers-page" aria-labelledby="makers-title">
+      <div class="directory-header">
+        <h1 id="makers-title">Makers</h1>
+        <form id="maker-search" role="search">
+          <label class="sr-only" for="maker-query">Search makers</label>
+          <input id="maker-query" name="q" type="search" placeholder="Search by name" maxlength="100">
+          <button class="button" type="submit">Search</button>
+        </form>
+      </div>
+      <p class="status" id="makers-status" role="status"></p>
+      <ol id="makers-list" class="project-list"></ol>
+      <button class="button" id="maker-more" hidden>Load more</button>
+    </section>
+  </template>
+
+  <template id="maker-template">
+    <section class="makers-page" aria-labelledby="maker-title">
+      <a class="back" href="/makers">Back to makers</a>
+      <header class="maker-header">
+        <div><p class="discipline"></p><h1 id="maker-title"></h1></div>
+        <div class="actions"></div>
+      </header>
+      <p id="maker-status" class="status" role="status"></p>
+      <h2 class="maker-projects-title">Projects</h2>
+      <ol class="project-list" id="maker-projects"></ol>
+      <button class="button" id="maker-project-more" hidden>Load more</button>
     </section>
   </template>
 
