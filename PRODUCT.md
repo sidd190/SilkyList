@@ -6,4 +6,6 @@ The studio supports mouse, touch, and keyboard drawing, undo and redo, local dra
 
 The folder and remote were empty at kickoff. The product scope interprets the GitHub description “Peerlist + Weavesilk” as a maker showcase with a drawing studio.
 
-The four original prints Tidal, Eclipse, Orchid and Relay are also editable studio templates. A maker can open one through the homepage, an example detail page or the studio. Replacing a drawing requires confirmation and retains project details.
+Six patterns, Tidal, Eclipse, Orchid, Relay, Moth and Lantern, are editable templates. Loading one sets the current drawing aside, and undoing past the pattern's last thread brings it back.
+
+People should also be able to use it just to unwind. Drawing needs no account, no setup and no intention to publish.

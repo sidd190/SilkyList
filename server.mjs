@@ -5,31 +5,34 @@ import { mkdirSync, readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { validLink, validStrokes } from './public/project-file.mjs'
-import { categories, sampleSilk } from './public/silk.mjs'
+import { categories, cloths, defaultCloth, printCloths, sampleSilk } from './public/silk.mjs'
 
 const staticFiles = new Map([
   ['/', ['index.html', 'text/html']],
   ['/style.css', ['style.css', 'text/css']],
+  ['/icon.svg', ['icon.svg', 'image/svg+xml']],
   ['/app.mjs', ['app.mjs', 'text/javascript']],
   ['/project-file.mjs', ['project-file.mjs', 'text/javascript']],
-  ['/silk.mjs', ['silk.mjs', 'text/javascript']]
+  ['/loom.mjs', ['loom.mjs', 'text/javascript']],
+  ['/silk.mjs', ['silk.mjs', 'text/javascript']],
+  ['/sound.mjs', ['sound.mjs', 'text/javascript']],
+  ['/weave.mjs', ['weave.mjs', 'text/javascript']]
 ].map(([path, [file, type]]) => [
   path, [readFileSync(new URL(`./public/${file}`, import.meta.url)), `${type}; charset=utf-8`]
 ]))
 
-for (const family of ['fraunces', 'dm-sans']) {
-  staticFiles.set('/' + family + '.woff2', [
-    readFileSync(new URL(`./node_modules/@fontsource-variable/${family}/files/${family}-latin-wght-normal.woff2`, import.meta.url)),
-    'font/woff2'
-  ])
-}
+staticFiles.set('/anek.woff2', [
+  readFileSync(new URL('./node_modules/@fontsource-variable/anek-latin/files/anek-latin-latin-standard-normal.woff2', import.meta.url)), 'font/woff2'
+])
 staticFiles.set('/motion.js', [readFileSync(new URL('./node_modules/gsap/dist/gsap.min.js', import.meta.url)), 'text/javascript'])
 
 const examples = [
   ['Field recordings', 'Mina Park', 'Design', 'An index of rain, empty stations, and other sounds that get left out of maps.'],
   ['A small web atlas', 'Eli Ross', 'Engineering', 'Mapping the hyperlinks between independent websites, one neighborhood at a time.'],
   ['Studies in repetition', 'Ana Costa', 'Experiments', 'A series of drawings made by repeating one movement until it becomes a pattern.'],
-  ['Margins of a manual', 'R. Iyer', 'Writing', 'Notes on the tiny design decisions that make software documentation easier to live with.']
+  ['Margins of a manual', 'R. Iyer', 'Writing', 'Notes on the tiny design decisions that make software documentation easier to live with.'],
+  ['Porch light survey', 'Ines Varga', 'Experiments', 'Counting the moths that visit one lamp, and drawing each new species.'],
+  ['Last bus library', 'Tomas Reed', 'Design', 'A lending shelf for people who travel home after midnight.']
 ]
 
 class HttpError extends Error {
@@ -55,10 +58,12 @@ function validate(payload) {
   if (!validStrokes(strokes) || !strokes.length) {
     throw new HttpError(400, 'Draw a cover before publishing.')
   }
+  const cloth = payload.cloth ?? defaultCloth
+  if (!cloths.some(({ id }) => id === cloth)) throw new HttpError(400, 'Choose a cloth.')
   const link = typeof payload.link === 'string' ? payload.link.trim() : ''
   if (!validLink(link)) throw new HttpError(400, 'Use an HTTP or HTTPS project URL.')
   return {
-    title, author, description, category, link,
+    title, author, description, category, link, cloth,
     strokes: strokes.map(({ ink, symmetry, points }) => ({ ink, symmetry, points }))
   }
 }
@@ -67,7 +72,7 @@ async function readJson(req) {
   if (req.headers['content-type']?.split(';')[0] !== 'application/json') {
     throw new HttpError(415, 'Send JSON.')
   }
-  if (Number(req.headers['content-length']) > 320_000) {
+  if (Number(req.headers['content-length']) > 400_000) {
     req.resume()
     throw new HttpError(413, 'This drawing exceeds the upload limit.')
   }
@@ -75,7 +80,7 @@ async function readJson(req) {
   const chunks = []
   for await (const chunk of req.iterator({ destroyOnReturn: false })) {
     size += chunk.length
-    if (size > 320_000) {
+    if (size > 400_000) {
       req.resume()
       throw new HttpError(413, 'This drawing exceeds the upload limit.')
     }
@@ -125,14 +130,18 @@ export function createApp({ dbPath = ':memory:', seed = true } = {}) {
     CREATE INDEX IF NOT EXISTS project_by_owner ON projects(owner, created_at DESC, id DESC);
     CREATE INDEX IF NOT EXISTS project_feed ON projects(created_at DESC, id DESC);
   `)
-  const insert = db.prepare('INSERT OR IGNORE INTO projects VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+  if (!db.prepare('PRAGMA table_info(projects)').all().some(({ name }) => name === 'cloth')) {
+    db.exec(`ALTER TABLE projects ADD COLUMN cloth TEXT NOT NULL DEFAULT '${defaultCloth}'`)
+  }
+  const insert = db.prepare(`INSERT OR IGNORE INTO projects
+    (id, owner, title, author, category, description, link, strokes, created_at, cloth) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
   if (seed) {
-    const refreshCover = db.prepare("UPDATE projects SET strokes = ? WHERE id = ? AND owner LIKE 'demo%'")
+    const refreshCover = db.prepare("UPDATE projects SET strokes = ?, cloth = ? WHERE id = ? AND owner LIKE 'demo%'")
     examples.forEach(([title, author, category, description], index) => {
       const id = `sample-${index + 1}`
       const cover = JSON.stringify(sampleSilk(index))
-      insert.run(id, `demo-${index + 1}`, title, author, category, description, '', cover, examples.length - index)
-      refreshCover.run(cover, id)
+      insert.run(id, `demo-${index + 1}`, title, author, category, description, '', cover, examples.length - index, printCloths[index])
+      refreshCover.run(cover, printCloths[index], id)
     })
   }
   db.exec(`
@@ -142,7 +151,7 @@ export function createApp({ dbPath = ':memory:', seed = true } = {}) {
   `)
   const rememberMaker = db.prepare('INSERT OR IGNORE INTO makers(owner) VALUES (?)')
   const makerById = db.prepare(`
-    SELECT m.id, p.author AS name, p.id AS project_id, p.strokes, p.category,
+    SELECT m.id, p.author AS name, p.id AS project_id, p.strokes, p.cloth, p.category,
       m.owner = ? AS mine, f.owner IS NOT NULL AS following
     FROM makers m JOIN projects p ON p.id = (
       SELECT id FROM projects WHERE owner = m.owner ORDER BY created_at DESC, id DESC LIMIT 1
@@ -150,7 +159,7 @@ export function createApp({ dbPath = ':memory:', seed = true } = {}) {
     LEFT JOIN follows f ON f.maker_id = m.id AND f.owner = ? WHERE m.id = ?
   `)
   const makerList = db.prepare(`
-    SELECT m.id, p.author AS name, p.id AS project_id, p.strokes, p.category,
+    SELECT m.id, p.author AS name, p.id AS project_id, p.strokes, p.cloth, p.category,
       m.owner = ? AS mine, f.owner IS NOT NULL AS following
     FROM makers m JOIN projects p ON p.id = (
       SELECT id FROM projects WHERE owner = m.owner ORDER BY created_at DESC, id DESC LIMIT 1
@@ -163,7 +172,7 @@ export function createApp({ dbPath = ':memory:', seed = true } = {}) {
   const unfollow = db.prepare('DELETE FROM follows WHERE owner = ? AND maker_id = ?')
   const makerRecord = row => ({ ...row, strokes: JSON.parse(row.strokes), mine: Boolean(row.mine), following: Boolean(row.following) })
   const projectFields = `
-    p.id, p.title, p.author, p.category, p.description, p.link, p.strokes,
+    p.id, p.title, p.author, p.category, p.description, p.link, p.strokes, p.cloth,
     p.created_at, m.id AS makerId, p.owner = ? AS mine, b.owner IS NOT NULL AS saved
   `
   const detail = db.prepare(`SELECT ${projectFields} FROM projects p JOIN makers m ON m.owner = p.owner
@@ -179,7 +188,7 @@ export function createApp({ dbPath = ':memory:', seed = true } = {}) {
     ORDER BY p.created_at DESC, p.id DESC LIMIT 13 OFFSET ?`)
   const find = db.prepare('SELECT owner FROM projects WHERE id = ?')
   const update = db.prepare(`UPDATE projects SET title = ?, author = ?, category = ?,
-    description = ?, link = ?, strokes = ? WHERE id = ? AND owner = ?`)
+    description = ?, link = ?, strokes = ?, cloth = ? WHERE id = ? AND owner = ?`)
   const remove = db.prepare('DELETE FROM projects WHERE id = ? AND owner = ?')
   const save = db.prepare('INSERT OR IGNORE INTO bookmarks VALUES (?, ?)')
   const unsave = db.prepare('DELETE FROM bookmarks WHERE owner = ? AND project_id = ?')
@@ -256,7 +265,7 @@ export function createApp({ dbPath = ':memory:', seed = true } = {}) {
           const id = randomUUID()
           rememberMaker.run(owner)
           insert.run(id, owner, project.title, project.author, project.category, project.description,
-            project.link, JSON.stringify(project.strokes), Date.now())
+            project.link, JSON.stringify(project.strokes), Date.now(), project.cloth)
           json(res, 201, serialize(detail.get(owner, owner, id)))
           return
         }
@@ -282,7 +291,7 @@ export function createApp({ dbPath = ':memory:', seed = true } = {}) {
         if (find.get(id).owner !== owner) throw new HttpError(403, 'Only the author can edit this project.')
         const project = validate(await readJson(req))
         const result = update.run(project.title, project.author, project.category, project.description,
-          project.link, JSON.stringify(project.strokes), id, owner)
+          project.link, JSON.stringify(project.strokes), project.cloth, id, owner)
         if (!result.changes) throw new HttpError(404, 'Project not found.')
         json(res, 200, serialize(detail.get(owner, owner, id)))
         return

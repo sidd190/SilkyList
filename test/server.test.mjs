@@ -5,6 +5,7 @@ import { get } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { DatabaseSync } from 'node:sqlite'
 import { createApp } from '../server.mjs'
 import { sampleSilk } from '../public/silk.mjs'
 
@@ -39,7 +40,7 @@ function client(base) {
 const valid = {
   title: 'Night-shift drawings', author: 'M. Téstér', category: 'Experiments',
   description: 'Drawings made during a quiet shift.', link: 'https://example.com/project',
-  strokes: sampleSilk(0)
+  strokes: sampleSilk(0), cloth: 'lac'
 }
 
 test('publish, browse, save, edit, and delete with browser-scoped ownership', async t => {
@@ -50,6 +51,7 @@ test('publish, browse, save, edit, and delete with browser-scoped ownership', as
   const [status, project] = await owner('', { method: 'POST', body: valid })
   assert.equal(status, 201)
   assert.equal(project.mine, true)
+  assert.equal(project.cloth, 'lac')
   const path = `/${project.id}`
 
   const [, matching] = await visitor('?q=QUIET&category=Experiments')
@@ -67,9 +69,10 @@ test('publish, browse, save, edit, and delete with browser-scoped ownership', as
 
   assert.equal((await visitor(path, { method: 'PUT', body: valid }))[0], 403)
   assert.equal((await visitor(path, { method: 'DELETE' }))[0], 403)
-  const changed = { ...valid, title: 'Edited drawing' }
+  const changed = { ...valid, title: 'Edited drawing', cloth: 'leaf' }
   assert.equal((await owner(path, { method: 'PUT', body: changed }))[0], 200)
   assert.equal((await visitor(path))[1].title, changed.title)
+  assert.equal((await visitor(path))[1].cloth, 'leaf')
   assert.equal((await visitor(`${path}/bookmark`, { method: 'DELETE' }))[1].saved, false)
   assert.equal((await visitor(`${path}/bookmark`, { method: 'PUT' }))[1].saved, true)
   assert.equal((await owner(path, { method: 'DELETE' }))[0], 200)
@@ -83,15 +86,15 @@ test('validates input, upload size, write content types, and cross-site writes',
   const send = client(base)
   const goodStroke = valid.strokes[0]
   for (const patch of [
-    { title: ' '.repeat(3) }, { title: 'x'.repeat(73) }, { category: 'Music' },
+    { title: ' '.repeat(3) }, { title: 'x'.repeat(73) }, { category: 'Music' }, { cloth: 'tartan' },
     { link: 'javascript:alert(1)' }, { link: 'https://u:p@example.com' },
     { strokes: [] }, { strokes: [{ ...goodStroke, symmetry: 3 }] },
     { strokes: [{ ...goodStroke, ink: 'black' }] },
-    { strokes: [{ ...goodStroke, points: [[0, 0], [1.01, 1]] }] }
+    { strokes: [{ ...goodStroke, points: [[0, 0], [2.01, 1]] }] }
   ]) {
     assert.equal((await send('', { method: 'POST', body: { ...valid, ...patch } }))[0], 400)
   }
-  assert.equal((await send('', { method: 'POST', body: { ...valid, description: 'x'.repeat(330_000) } }))[0], 413)
+  assert.equal((await send('', { method: 'POST', body: { ...valid, description: 'x'.repeat(410_000) } }))[0], 413)
   assert.equal((await send('', { method: 'POST', body: valid, headers: { 'Content-Type': 'text/plain' } }))[0], 415)
   assert.equal((await send('', { method: 'POST', body: valid, headers: { 'Sec-Fetch-Site': 'cross-site' } }))[0], 403)
   assert.equal((await send('?page=0'))[0], 400)
@@ -117,9 +120,9 @@ test('retains projects, ownership, and bookmarks after restart; feed paginates',
     const [, pageTwo] = await send('?page=2')
     assert.equal(pageOne.projects.length, 12)
     assert.equal(pageOne.next, true)
-    assert.equal(pageTwo.projects.length, 5)
+    assert.equal(pageTwo.projects.length, 7)
     assert.equal(pageTwo.next, false)
-    assert.equal(new Set([...pageOne.projects, ...pageTwo.projects].map(({ id }) => id)).size, 17)
+    assert.equal(new Set([...pageOne.projects, ...pageTwo.projects].map(({ id }) => id)).size, 19)
     await close(running.app)
     running = undefined
     running = await start(options)
@@ -161,4 +164,27 @@ test('groups published work by maker and keeps follows private', async t => {
   assert.equal((await visitor(`?maker=${project.makerId}`))[1].projects.length, 2)
   assert.equal((await visitor(`${path}/follow`, { method: 'DELETE', resource }))[1].following, false)
   assert.equal((await visitor('?following=1'))[1].projects.length, 0)
+})
+
+test('adds the default cloth to projects stored before cloths existed', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'silkylist-'))
+  const dbPath = join(directory, 'old.db')
+  let app
+  try {
+    const old = new DatabaseSync(dbPath)
+    old.exec(`CREATE TABLE projects (id TEXT PRIMARY KEY, owner TEXT NOT NULL, title TEXT NOT NULL,
+      author TEXT NOT NULL, category TEXT NOT NULL, description TEXT NOT NULL,
+      link TEXT NOT NULL, strokes TEXT NOT NULL, created_at INTEGER NOT NULL)`)
+    old.prepare('INSERT INTO projects VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run('old-1', 'someone', 'Kept', 'A', 'Design', 'D', '', JSON.stringify(valid.strokes), 1)
+    old.close()
+    const running = await start({ dbPath, seed: false })
+    app = running.app
+    const [, project] = await client(running.base)('/old-1')
+    assert.equal(project.title, 'Kept')
+    assert.equal(project.cloth, 'indigo')
+  } finally {
+    if (app) await close(app)
+    rmSync(directory, { recursive: true, force: true })
+  }
 })
