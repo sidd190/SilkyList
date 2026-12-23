@@ -29,3 +29,9 @@ The browser runner starts a loopback server backed by an in-memory database. Set
 ## Hosting boundary
 
 This release defaults to loopback and is intended for a private local preview. A public deployment needs HTTPS, resource limits, content moderation, and a recovery-capable account system. The SQLite database should live on a persistent disk with backups.
+
+## Move a draft
+
+Choose **Export editable file** in the studio or when editing your project. The JSON file contains the drawing, redo history, ink, symmetry and project details including your name and URL. It is readable by anyone with the file. Keep it private if the contents are sensitive.
+
+Choose **Import file** in a new studio. SilkyList checks the file locally before asking to replace any existing work. Project files are limited to 320 KB. You can continue drawing, download a PNG, or publish a separate project. Files carry no account, cookie, bookmark, follow or editing permissions.

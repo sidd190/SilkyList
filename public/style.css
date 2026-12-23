@@ -203,3 +203,9 @@ main { max-width: 1480px; margin: auto; padding: 0 clamp(1rem, 5vw, 5rem); min-h
   .hero-drawing { overflow:hidden; }
   .hero-print figcaption { right:.6rem; }
 }
+.studio-heading { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem; margin:.8rem 0; }
+.studio-heading #studio-title { margin:0; }
+.studio-heading .button { font-size:.92rem; }
+.file-note { color:var(--muted); font-size:.92rem; }
+#file-status { color:var(--green); }
+.studio-grid { margin-top:1.5rem; }

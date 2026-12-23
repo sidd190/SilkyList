@@ -1,3 +1,4 @@
+import { projectFile, readProjectFile } from './project-file.mjs'
 import { prints, categories, drawSilk, inks, maxPoints, maxStrokes, sampleSilk, symmetries } from './silk.mjs'
 
 const main = document.querySelector('main')
@@ -384,8 +385,8 @@ async function studio() {
   let draft
   try { draft = JSON.parse(localStorage.getItem(draftKey)) } catch {}
   let strokes = draft?.strokes ?? project?.strokes ?? []
-  let undone = []
-  let ink = inks[0]
+  let undone = draft?.undone ?? []
+  let ink = draft?.ink ?? inks[0]
   let stroke
   let activePointer
   let keyboardCursor
@@ -393,19 +394,27 @@ async function studio() {
   let paintFrame = 0
 
   disciplines(form.elements.category, false)
-  for (const name of ['title', 'author', 'description', 'category', 'link']) {
-    form.elements[name].value = draft?.fields?.[name] ?? project?.[name] ?? ''
+  function fillFields(fields) {
+    for (const name of ['title', 'author', 'description', 'category', 'link']) {
+      form.elements[name].value = fields?.[name] ?? ''
+    }
   }
+  fillFields(draft?.fields ?? project)
   if (edit) {
     main.querySelector('h1').textContent = 'Edit project'
     submit.textContent = 'Save changes'
   }
   for (const symmetry of symmetries) symmetrySelect.add(new Option(symmetry === 1 ? 'None' : `${symmetry}-way`, String(symmetry)))
-  symmetrySelect.value = '6'
+  symmetrySelect.value = String(draft?.symmetry ?? 6)
+  symmetrySelect.addEventListener('change', () => saveDraft())
+
+  function snapshot() {
+    return { strokes, undone, ink, symmetry: Number(symmetrySelect.value), fields: Object.fromEntries(new FormData(form)) }
+  }
 
   function saveDraft() {
     try {
-      localStorage.setItem(draftKey, JSON.stringify({ strokes, fields: Object.fromEntries(new FormData(form)) }))
+      localStorage.setItem(draftKey, JSON.stringify(snapshot()))
     } catch {
       formStatus.textContent = 'This browser could not save your draft.'
     }
@@ -565,6 +574,7 @@ async function studio() {
     button.setAttribute('aria-pressed', String(ink === color))
     button.addEventListener('click', () => {
       ink = color
+      saveDraft()
       for (const item of inkButtons.children) item.setAttribute('aria-pressed', String(item === button))
     })
     inkButtons.append(button)
@@ -586,6 +596,63 @@ async function studio() {
     drawStatus.textContent = 'Stroke restored.'
     requestPaint()
   })
+  function downloadBlob(blob, name) {
+    const url = URL.createObjectURL(blob)
+    const link = element('a')
+    link.href = url
+    link.download = name
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+
+  const fileStatus = document.getElementById('file-status')
+  const openFile = document.getElementById('import')
+  const fileInput = document.getElementById('file')
+  openFile.hidden = !!edit
+  if (edit) {
+    main.querySelector('.file-note').textContent = 'Export your drawing and details. Import the file in a new studio to make a separate copy.'
+  }
+  document.getElementById('export').addEventListener('click', () => {
+    if (stroke) return
+    try {
+      downloadBlob(projectFile(snapshot()), 'silkylist-project.json')
+      fileStatus.textContent = 'Editable project exported.'
+    } catch (error) {
+      fileStatus.textContent = error.message
+    }
+  })
+  openFile.addEventListener('click', () => fileInput.click())
+  fileInput.addEventListener('change', async () => {
+    const file = fileInput.files[0]
+    if (!file || edit) return
+    fileInput.value = ''
+    openFile.disabled = true
+    try {
+      const next = await readProjectFile(file)
+      if (stroke || submit.disabled) throw new Error('Finish your current action before importing.')
+      const occupied = strokes.length || undone.length || Object.values(snapshot().fields).some(Boolean)
+      if (occupied && !confirm('Replace this draft, including its drawing, history and project details?')) {
+        fileStatus.textContent = 'Import cancelled. Your draft is unchanged.'
+        return
+      }
+      fillFields(next.fields)
+      strokes = next.strokes
+      undone = next.undone
+      ink = next.ink
+      symmetrySelect.value = String(next.symmetry)
+      for (const button of inkButtons.children) button.setAttribute('aria-pressed', String(inks[button.dataset.color] === ink))
+      drawStatus.textContent = formStatus.textContent = ''
+      redrawCompleted = true
+      saveDraft()
+      requestPaint()
+      fileStatus.textContent = 'Draft imported. Review the details before publishing a copy.'
+    } catch (error) {
+      fileStatus.textContent = error.message
+    } finally {
+      openFile.disabled = false
+    }
+  })
+
   download.addEventListener('click', () => {
     const output = element('canvas')
     output.width = output.height = 1440
@@ -595,12 +662,7 @@ async function studio() {
         drawStatus.textContent = 'Could not export this cover.'
         return
       }
-      const url = URL.createObjectURL(blob)
-      const link = element('a')
-      link.href = url
-      link.download = 'silkylist-cover.png'
-      link.click()
-      setTimeout(() => URL.revokeObjectURL(url), 1000)
+      downloadBlob(blob, 'silkylist-cover.png')
     }, 'image/png')
   })
   clear.addEventListener('click', () => {

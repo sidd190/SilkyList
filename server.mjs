@@ -4,12 +4,14 @@ import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { categories, inks, legacyInks, maxPoints, maxStrokes, sampleSilk, symmetries } from './public/silk.mjs'
+import { validLink, validStrokes } from './public/project-file.mjs'
+import { categories, sampleSilk } from './public/silk.mjs'
 
 const staticFiles = new Map([
   ['/', ['index.html', 'text/html']],
   ['/style.css', ['style.css', 'text/css']],
   ['/app.mjs', ['app.mjs', 'text/javascript']],
+  ['/project-file.mjs', ['project-file.mjs', 'text/javascript']],
   ['/silk.mjs', ['silk.mjs', 'text/javascript']]
 ].map(([path, [file, type]]) => [
   path, [readFileSync(new URL(`./public/${file}`, import.meta.url)), `${type}; charset=utf-8`]
@@ -50,22 +52,11 @@ function validate(payload) {
   const description = requiredText(payload, 'description', 480)
   const { category, strokes } = payload
   if (!categories.includes(category)) throw new HttpError(400, 'Choose a discipline.')
-  if (!Array.isArray(strokes) || strokes.length < 1 || strokes.length > maxStrokes ||
-      !strokes.every(stroke => stroke && [...inks, ...legacyInks].includes(stroke.ink) && symmetries.includes(stroke.symmetry) &&
-        Array.isArray(stroke.points) && stroke.points.length >= 2 && stroke.points.length <= maxPoints &&
-        stroke.points.every(point => Array.isArray(point) && point.length === 2 &&
-          point.every(value => typeof value === 'number' && value >= 0 && value <= 1)))) {
+  if (!validStrokes(strokes) || !strokes.length) {
     throw new HttpError(400, 'Draw a cover before publishing.')
   }
-
   const link = typeof payload.link === 'string' ? payload.link.trim() : ''
-  if (link) {
-    let url
-    try { url = new URL(link) } catch { throw new HttpError(400, 'Enter a complete project URL.') }
-    if (link.length > 512 || !['https:', 'http:'].includes(url.protocol) || url.username || url.password) {
-      throw new HttpError(400, 'Use an HTTP or HTTPS project URL.')
-    }
-  }
+  if (!validLink(link)) throw new HttpError(400, 'Use an HTTP or HTTPS project URL.')
   return {
     title, author, description, category, link,
     strokes: strokes.map(({ ink, symmetry, points }) => ({ ink, symmetry, points }))

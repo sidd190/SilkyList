@@ -57,7 +57,16 @@
   <template id="studio-template">
     <section class="studio-page" aria-labelledby="studio-title">
       <a class="back" href="/#directory">Back to projects</a>
-      <h1 id="studio-title">Drawing studio</h1>
+      <div class="studio-heading">
+        <h1 id="studio-title">Drawing studio</h1>
+        <div class="actions">
+          <button class="button" id="import" type="button">Import file</button>
+          <input type="file" id="file" accept=".json,application/json" hidden>
+          <button class="button" id="export" type="button">Export editable file</button>
+        </div>
+      </div>
+      <p class="file-note">Files include your name, project details and drawing. Importing creates a draft copy. Only the original browser can edit a published page.</p>
+      <p role="status" class="status" id="file-status"></p>
       <div class="studio-grid">
         <section class="workspace" aria-label="Cover drawing">
           <div class="controls">
@@ -82,7 +91,7 @@
         </section>
         <form id="project-form">
           <h2>Project details</h2>
-          <p>Publishing creates a public link. Keep this browser’s cookies to edit your project.</p>
+          <p>Publishing creates a public link. Keep this browser’s cookies to retain edit access.</p>
           <label>Project name<input name="title" maxlength="72" required></label>
           <label>Your name<input name="author" maxlength="48" required autocomplete="name"></label>
           <label><span id="project-discipline-label">Discipline</span><select name="category" aria-labelledby="project-discipline-label" required></select></label>
